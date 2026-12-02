@@ -7,21 +7,47 @@ export type ActionItem = {
 }
 
 const ACTION_VERBS =
-  /\b(will|should|needs? to|need to|has to|have to|going to|gonna|must|please|can you|could you|let'?s|follow[- ]?up|send|schedule|review|share|draft|update|fix|book|prepare|confirm|ship|fix|circle back|take a look)\b/i
+  /\b(will|should|needs? to|need to|has to|have to|going to|gonna|must|please|can you|could you|let'?s|follow[- ]?up|send|schedule|review|share|draft|update|fix|book|prepare|confirm|ship|fix|circle back|take a look|i'?ll)\b/i
 
 const EXPLICIT =
   /^(?:[-*•]\s*)?(?:\[\s*[xX ]?\s*\]\s*)?(?:TODO|Action(?:\s*item)?|AI|Next\s*steps?|Follow[- ]?ups?)\s*[:\-–—]\s*(.+)$/i
 
-const OWNER_PREFIX =
-  /^(?:[-*•]\s*)?(?:\[\s*[xX ]?\s*\]\s*)?([A-Z][a-z]+(?:\s[A-Z][a-z]+)?|@[A-Za-z][\w.-]*)\s*(?:will|to|should|:)\s+(.+)$/
+const BLOCKED_OWNERS = new Set([
+  'action',
+  'actions',
+  'todo',
+  'todos',
+  'ai',
+  'next',
+  'follow',
+  'followup',
+  'owner',
+  'need',
+  'needs',
+  'please',
+  'team',
+])
 
 const DUE_PATTERNS: Array<{ re: RegExp; pick: (m: RegExpMatchArray) => string }> = [
-  { re: /\bby\s+(eod|eow|eom)\b/i, pick: (m) => m[1].toUpperCase() },
-  { re: /\bby\s+(end of (?:day|week|month))\b/i, pick: (m) => m[1] },
-  { re: /\bby\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i, pick: (m) => title(m[1]) },
-  { re: /\bby\s+(tomorrow|today|next week|next month)\b/i, pick: (m) => title(m[1]) },
-  { re: /\bby\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/i, pick: (m) => m[1] },
-  { re: /\bby\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)\b/i, pick: (m) => title(m[1]) },
+  { re: /\b(?:by|before|due)\s+(eod|eow|eom)\b/i, pick: (m) => m[1].toUpperCase() },
+  { re: /\b(?:by|before|due)\s+(end of (?:day|week|month))\b/i, pick: (m) => m[1] },
+  {
+    re: /\b(?:by|before|due)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i,
+    pick: (m) => title(m[1]),
+  },
+  {
+    re: /\b(?:by|before|due)\s+(tomorrow|today|next week|next month)\b/i,
+    pick: (m) => title(m[1]),
+  },
+  {
+    re: /\bnext\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i,
+    pick: (m) => `Next ${title(m[1])}`,
+  },
+  { re: /\b(?:by|before|due)\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/i, pick: (m) => m[1] },
+  {
+    re: /\b(?:by|before|due)\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)\b/i,
+    pick: (m) => title(m[1]),
+  },
   { re: /\bdue\s*:?\s*([^\n,;.]+)/i, pick: (m) => m[1].trim() },
 ]
 
@@ -29,13 +55,27 @@ function title(value: string) {
   return value.replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+function normalizeOwner(value: string | null | undefined): string | null {
+  if (!value) return null
+  const cleaned = value.replace(/^@/, '').trim()
+  if (!cleaned) return null
+  if (BLOCKED_OWNERS.has(cleaned.toLowerCase())) return null
+  if (!/^[A-Za-z][\w.\-]*(?:\s[A-Za-z][\w.\-]*)?$/.test(cleaned)) return null
+  return cleaned
+}
+
 function cleanText(raw: string) {
   return raw
     .replace(/^[-*•]\s*/, '')
     .replace(/^\[\s*[xX ]?\s*\]\s*/, '')
     .replace(/^(?:TODO|Action(?:\s*item)?|AI|Next\s*steps?|Follow[- ]?ups?)\s*[:\-–—]\s*/i, '')
+    .replace(/^[A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s+(?:will|should|needs? to)\s+/i, '')
+    .replace(/^I(?:'ll| will)\s+/i, '')
+    .replace(/^Can you\s+/i, '')
+    .replace(/^Could you\s+/i, '')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/[.?!]$/, '')
 }
 
 function findDue(line: string): string | null {
@@ -48,22 +88,32 @@ function findDue(line: string): string | null {
 
 function findOwner(line: string, fallbackSpeaker: string | null): string | null {
   const at = line.match(/@([A-Za-z][\w.-]*)/)
-  if (at) return at[1]
+  if (at) return normalizeOwner(at[1])
+
+  const emDashOwner = line.match(/[—–-]\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s*$/)
+  if (emDashOwner) return normalizeOwner(emDashOwner[1])
 
   const owned = line.match(
-    /\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:will|should|needs? to|is going to|to)\b/,
+    /\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:will|should|needs? to|is going to)\b/,
   )
-  if (owned) return owned[1]
+  if (owned) return normalizeOwner(owned[1])
 
-  const assigned = line.match(/\b(?:assign(?:ed)? to|owner)\s*:?\s*([A-Za-z][\w.-]*)/i)
-  if (assigned) return assigned[1]
+  const assigned = line.match(/\b(?:assign(?:ed)? to|owner)\s*:?\s*@?([A-Za-z][\w.-]*)/i)
+  if (assigned) return normalizeOwner(assigned[1])
 
-  return fallbackSpeaker
+  if (/\bI(?:'ll| will| need to| need)\b/i.test(line)) {
+    return normalizeOwner(fallbackSpeaker)
+  }
+
+  return normalizeOwner(fallbackSpeaker)
 }
 
-function speakerFrom(line: string): string | null {
+function speakerFrom(line: string): { speaker: string; content: string } | null {
   const match = line.match(/^([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s*:\s+(.+)$/)
-  return match ? match[1] : null
+  if (!match) return null
+  const speaker = normalizeOwner(match[1])
+  if (!speaker) return null
+  return { speaker, content: match[2] }
 }
 
 function looksLikeAction(line: string) {
@@ -89,30 +139,23 @@ export function extractActionItems(notes: string): ActionItem[] {
   let currentSpeaker: string | null = null
 
   lines.forEach((line, index) => {
-    const speaker = speakerFrom(line)
-    if (speaker) {
-      currentSpeaker = speaker
+    const spoken = speakerFrom(line)
+    let content = line
+    if (spoken) {
+      currentSpeaker = spoken.speaker
+      content = spoken.content
     }
 
-    const content = speaker ? line.replace(/^[^:]+:\s*/, '') : line
     if (!looksLikeAction(content) && !looksLikeAction(line)) return
 
     let text = content
-    let owner: string | null = null
-
     const explicit = content.match(EXPLICIT) || line.match(EXPLICIT)
     if (explicit) text = explicit[1]
-
-    const owned = content.match(OWNER_PREFIX) || line.match(OWNER_PREFIX)
-    if (owned) {
-      owner = owned[1].replace(/^@/, '')
-      text = owned[2]
-    }
 
     text = cleanText(text)
     if (text.length < 8) return
 
-    owner = owner || findOwner(line, currentSpeaker)
+    const owner = findOwner(line, currentSpeaker)
     const due = findDue(line)
     const key = `${owner ?? ''}|${text.toLowerCase()}`
     if (seen.has(key)) return
