@@ -73,6 +73,7 @@ function cleanText(raw: string) {
     .replace(/^I(?:'ll| will)\s+/i, '')
     .replace(/^Can you\s+/i, '')
     .replace(/^Could you\s+/i, '')
+    .replace(/\s*[—–-]\s*[A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[.?!]$/, '')
@@ -86,7 +87,11 @@ function findDue(line: string): string | null {
   return null
 }
 
-function findOwner(line: string, fallbackSpeaker: string | null): string | null {
+function findOwner(
+  line: string,
+  fallbackSpeaker: string | null,
+  fromSpeakerLine: boolean,
+): string | null {
   const at = line.match(/@([A-Za-z][\w.-]*)/)
   if (at) return normalizeOwner(at[1])
 
@@ -101,11 +106,16 @@ function findOwner(line: string, fallbackSpeaker: string | null): string | null 
   const assigned = line.match(/\b(?:assign(?:ed)? to|owner)\s*:?\s*@?([A-Za-z][\w.-]*)/i)
   if (assigned) return normalizeOwner(assigned[1])
 
-  if (/\bI(?:'ll| will| need to| need)\b/i.test(line)) {
+  if (fromSpeakerLine && /\bI(?:'ll| will| need to| need)\b/i.test(line)) {
     return normalizeOwner(fallbackSpeaker)
   }
 
-  return normalizeOwner(fallbackSpeaker)
+  if (fromSpeakerLine && /\b(?:can you|could you|please)\b/i.test(line)) {
+    return null
+  }
+
+  if (fromSpeakerLine) return normalizeOwner(fallbackSpeaker)
+  return null
 }
 
 function speakerFrom(line: string): { speaker: string; content: string } | null {
@@ -141,9 +151,11 @@ export function extractActionItems(notes: string): ActionItem[] {
   lines.forEach((line, index) => {
     const spoken = speakerFrom(line)
     let content = line
+    let fromSpeakerLine = false
     if (spoken) {
       currentSpeaker = spoken.speaker
       content = spoken.content
+      fromSpeakerLine = true
     }
 
     if (!looksLikeAction(content) && !looksLikeAction(line)) return
@@ -155,7 +167,7 @@ export function extractActionItems(notes: string): ActionItem[] {
     text = cleanText(text)
     if (text.length < 8) return
 
-    const owner = findOwner(line, currentSpeaker)
+    const owner = findOwner(line, currentSpeaker, fromSpeakerLine)
     const due = findDue(line)
     const key = `${owner ?? ''}|${text.toLowerCase()}`
     if (seen.has(key)) return
